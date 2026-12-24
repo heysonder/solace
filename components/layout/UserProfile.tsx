@@ -4,6 +4,7 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import { createPortal } from "react-dom";
 import { User, Settings, LogOut, Sun, Moon, Play } from "lucide-react";
 import { STORAGE_KEYS } from "@/lib/constants/storage";
+import { writeStoredValue } from "@/hooks/useStorageListener";
 
 interface UserProfileProps {
   onAuthChange?: (isAuthenticated: boolean, authData?: any) => void;
@@ -342,8 +343,8 @@ export function UserProfile({ onAuthChange }: UserProfileProps) {
           setAuthData(null);
           onAuthChange?.(false);
           localStorage.removeItem(STORAGE_KEYS.TWITCH_AUTH);
-          localStorage.removeItem(STORAGE_KEYS.TWITCH_USERNAME);
-          localStorage.removeItem(STORAGE_KEYS.TWITCH_OAUTH);
+          writeStoredValue(STORAGE_KEYS.TWITCH_USERNAME, null);
+          writeStoredValue(STORAGE_KEYS.TWITCH_OAUTH, null);
         }
         return false;
       }
@@ -353,7 +354,7 @@ export function UserProfile({ onAuthChange }: UserProfileProps) {
       onAuthChange?.(true, session);
 
       localStorage.setItem(STORAGE_KEYS.TWITCH_AUTH, JSON.stringify(session));
-      localStorage.setItem(STORAGE_KEYS.TWITCH_USERNAME, session.user.login);
+      writeStoredValue(STORAGE_KEYS.TWITCH_USERNAME, session.user.login);
 
       try {
         const chatResponse = await fetch('/api/auth/chat-token', {
@@ -363,13 +364,13 @@ export function UserProfile({ onAuthChange }: UserProfileProps) {
         if (chatResponse.ok) {
           const chatData = await chatResponse.json();
           if (chatData.oauth) {
-            localStorage.setItem(STORAGE_KEYS.TWITCH_OAUTH, chatData.oauth);
+            writeStoredValue(STORAGE_KEYS.TWITCH_OAUTH, chatData.oauth);
           }
         } else {
           console.warn('Chat token request failed:', chatResponse.status);
           // Don't keep handing chat a token the server can no longer vouch for.
           if (chatResponse.status === 401) {
-            localStorage.removeItem(STORAGE_KEYS.TWITCH_OAUTH);
+            writeStoredValue(STORAGE_KEYS.TWITCH_OAUTH, null);
           }
         }
       } catch (chatError) {
@@ -410,8 +411,8 @@ export function UserProfile({ onAuthChange }: UserProfileProps) {
       setAuthData(null);
       onAuthChange?.(false);
       localStorage.removeItem(STORAGE_KEYS.TWITCH_AUTH);
-      localStorage.removeItem(STORAGE_KEYS.TWITCH_USERNAME);
-      localStorage.removeItem(STORAGE_KEYS.TWITCH_OAUTH);
+      writeStoredValue(STORAGE_KEYS.TWITCH_USERNAME, null);
+      writeStoredValue(STORAGE_KEYS.TWITCH_OAUTH, null);
     }
   };
 

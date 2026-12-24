@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, useCallback } from "react";
 import { connectChat } from "@/lib/twitch/chat";
 import { Tooltip } from "@/components/ui/Tooltip";
 import DOMPurify from "dompurify";
-import { useStorageListeners } from "@/hooks/useStorageListener";
+import { useStorageListeners, writeStoredValue } from "@/hooks/useStorageListener";
 import { STORAGE_KEYS } from "@/lib/constants/storage";
 import { UI_CONSTANTS } from "@/lib/constants/ui";
 import type { Client } from "tmi.js";
@@ -109,6 +109,9 @@ export default function TwitchChat({ channel, playerMode = "basic" }: { channel:
   const [oauth, setOauth] = useState<string | undefined>();
   const [credentialsLoaded, setCredentialsLoaded] = useState(false);
   const canSend = !!username && !!oauth;
+  // Tokens Twitch has already turned down this session, so a server that
+  // keeps handing back the same one cannot cause a reconnect loop.
+  const rejectedTokensRef = useRef<Set<string>>(new Set());
 
   // Load credentials from localStorage
   useEffect(() => {
@@ -587,12 +590,28 @@ export default function TwitchChat({ channel, playerMode = "basic" }: { channel:
       channel,
       username,
       oauth,
-      // Stored token is expired or revoked: forget it and fall back to
+      // Stored token was rejected: swap in a fresh one, or fall back to
       // read-only chat instead of failing to connect at all.
       onAuthFailure: () => {
         if (clientRef.current !== client) return;
-        localStorage.removeItem(STORAGE_KEYS.TWITCH_OAUTH);
-        setOauth(undefined);
+        if (oauth) rejectedTokensRef.current.add(oauth);
+        // The stored token is usually just an old one: ask the server for the
+        // current token before giving up on sending.
+        void (async () => {
+          let fresh: string | null = null;
+          try {
+            const res = await fetch('/api/auth/chat-token', { credentials: 'include' });
+            if (res.ok) fresh = (await res.json()).oauth ?? null;
+          } catch {
+            // Offline or server error: treated like having no token.
+          }
+          if (clientRef.current !== client) return;
+          // Storing it notifies the listener above, which reconnects.
+          writeStoredValue(
+            STORAGE_KEYS.TWITCH_OAUTH,
+            fresh && !rejectedTokensRef.current.has(fresh) ? fresh : null,
+          );
+        })();
       },
     });
     clientRef.current = client;
@@ -1160,7 +1179,7 @@ export default function TwitchChat({ channel, playerMode = "basic" }: { channel:
             autoCapitalize="off"
             spellCheck={false}
             className="w-full rounded-xl bg-bg border border-white/20 px-4 py-2.5 text-sm text-white outline-none ring-purple-500/50 focus:ring-2 focus:border-purple-500/50 placeholder:text-text-muted transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed"
-            placeholder="type here…"
+            placeholder={canSend ? "type here…" : "sign in to chat"}
             maxLength={500}
           />
         </form>

@@ -52,3 +52,18 @@ export function useStorageListeners(
     return () => window.removeEventListener('storage', handleStorageChange);
   }, [listeners]);
 }
+
+/**
+ * Write (or, with null, remove) a localStorage value and tell listeners in
+ * this tab about it. The browser only fires `storage` in *other* tabs, so
+ * without this a component that read the value at mount never sees an update
+ * made elsewhere on the same page.
+ */
+export function writeStoredValue(key: string, value: string | null): void {
+  if (typeof window === 'undefined') return;
+  const previous = localStorage.getItem(key);
+  if (previous === value) return;
+  if (value === null) localStorage.removeItem(key);
+  else localStorage.setItem(key, value);
+  window.dispatchEvent(new StorageEvent('storage', { key, oldValue: previous, newValue: value }));
+}
