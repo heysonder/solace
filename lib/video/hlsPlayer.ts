@@ -10,20 +10,20 @@ export interface QualityLevel {
 }
 
 const HLS_CONFIG: Partial<HlsConfig> = {
-  // On so hls.js applies the catch-up rate below; Twitch playlists carry no
-  // LL-HLS parts, so it changes nothing else.
-  lowLatencyMode: true,
+  lowLatencyMode: false,
   backBufferLength: 30,
   maxBufferLength: 10,
   maxMaxBufferLength: 30,
-  // Sit about 4s behind the newest segment. These are in seconds on purpose:
+  // Sit about 6s behind the newest segment. These are in seconds on purpose:
   // the segment-count settings multiply by the playlist's target duration,
   // which Twitch declares as 6s for 2s segments, so "3 segments" meant 18s.
-  // Playback runs up to 10% fast whenever it drifts further back, and jumps
-  // forward outright past 10s.
-  liveSyncDuration: 4,
-  liveMaxLatencyDuration: 10,
-  maxLiveSyncPlaybackRate: 1.1,
+  // Twitch publishes one 2s segment at a time, so anything tighter leaves
+  // under 2s buffered and playback hitches between segments.
+  liveSyncDuration: 6,
+  // Past this, jump back to the sync point. Playback speed is deliberately
+  // left alone: nudging the rate to catch up made it flap every few seconds,
+  // which shows up as brief pauses.
+  liveMaxLatencyDuration: 14,
   // Report an infinite duration for live so the OS Now Playing widget shows
   // "LIVE" rather than a scrubber and an ever-growing track length.
   liveDurationInfinity: true,
@@ -38,9 +38,6 @@ const HLS_CONFIG: Partial<HlsConfig> = {
 // the live edge.
 const REWIND_CONFIG: Partial<HlsConfig> = {
   liveMaxLatencyDuration: Infinity,
-  // Rewound playback must run at normal speed, not chase the live edge.
-  lowLatencyMode: false,
-  maxLiveSyncPlaybackRate: 1,
   // A rewound position is a real point on a timeline, so keep a duration.
   liveDurationInfinity: false,
   maxBufferLength: 30,
