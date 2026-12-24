@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from "next/server";
 import {
   isLikelyAdResourceUrl,
   processHlsPlaylist,
-  processHlsPlaylistForDirectPlayback,
   proxyUrl,
   rewritePlaylistUrls,
 } from "@/lib/video/hlsPlaylist";
@@ -183,10 +182,10 @@ export async function GET(request: NextRequest) {
         const stripAds = isAdBlockerEnabled();
         // `raw=1`: the caller only needs this one playlist proxied and will
         // load what it references directly, so leave upstream URLs in place.
+        // Ads are left in too: the player strips them itself and needs to
+        // see them to know when a pre-roll is running.
         if (searchParams.get('raw') === '1') {
-          content = stripAds
-            ? processHlsPlaylistForDirectPlayback(content, target)
-            : rewritePlaylistUrls(content, target, u => u);
+          content = rewritePlaylistUrls(content, target, u => u);
         } else {
           content = stripAds
             ? processHlsPlaylist(content, target, proxyUrl)

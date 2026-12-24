@@ -1,8 +1,8 @@
 /**
  * Custom hls.js loader that:
- * 1. Keeps hls.js requests browser-side so the app server is not in the media
- *    path (only the master playlist, which Twitch will not serve cross-origin,
- *    is fetched through /api/proxy)
+ * 1. Keeps video segments browser-side so the app server is not in the media
+ *    path (only playlists, which Twitch will not serve to third-party
+ *    origins, are fetched through /api/proxy)
  * 2. Resolves relative M3U8 URLs to absolute upstream URLs
  * 3. Strips ad segments from media playlists
  * 4. Waits out ad breaks that leave nothing else to play (pre-rolls)
@@ -15,7 +15,7 @@ import Hls from 'hls.js';
 import {
   hasAdSegments,
   isEmptyLiveMediaPlaylist,
-  isUsherChannelMasterUrl,
+  isTwitchPlaylistUrl,
   processHlsPlaylist,
   processHlsPlaylistForDirectPlayback,
   proxyUrl,
@@ -140,10 +140,10 @@ export function createAdFilterLoader(): typeof Hls.DefaultConfig.loader {
         },
       };
 
-      // Twitch serves the master playlist cross-origin to twitch.tv only, so
-      // that one request goes through our proxy. Everything it points at is
-      // served to any origin and is loaded straight from Twitch.
-      const requestContext = isUsherChannelMasterUrl(originalUrl)
+      // Twitch rejects playlist requests made from a third-party origin, so
+      // master and media playlists go through our proxy. They come back with
+      // upstream URLs intact, so segments still load straight from Twitch.
+      const requestContext = isTwitchPlaylistUrl(originalUrl)
         ? { ...context, url: proxyUrlKeepingUpstreamUrls(originalUrl) }
         : context;
 

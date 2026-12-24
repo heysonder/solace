@@ -9,6 +9,7 @@ import {
   rewritePlaylistUrls,
   stabilizeMediaSequence,
   stripAdSegments,
+  isTwitchPlaylistUrl,
 } from '@/lib/video/hlsPlaylist';
 
 describe('hlsPlaylist', () => {
@@ -458,5 +459,18 @@ describe('hlsPlaylist', () => {
       expect(stabilizeMediaSequence(clean(100, 0), state)).toBe(clean(100, 0));
       expect(stabilizeMediaSequence(clean(101, 2), state)).toBe(clean(101, 2));
     });
+  });
+});
+
+describe('isTwitchPlaylistUrl', () => {
+  it('matches master and media playlists on Twitch hosts', () => {
+    expect(isTwitchPlaylistUrl('https://usher.ttvnw.net/api/channel/hls/foo.m3u8?token=1')).toBe(true);
+    expect(isTwitchPlaylistUrl('https://use21.playlist.ttvnw.net/v1/playlist/abc.m3u8')).toBe(true);
+  });
+
+  it('leaves segments, proxied routes and other hosts alone', () => {
+    expect(isTwitchPlaylistUrl('https://abc.j.cloudfront.hls.ttvnw.net/v1/segment/abc.ts')).toBe(false);
+    expect(isTwitchPlaylistUrl('/api/proxy?url=https%3A%2F%2Fusher.ttvnw.net%2Fapi%2Fchannel%2Fhls%2Ffoo.m3u8')).toBe(false);
+    expect(isTwitchPlaylistUrl('https://example.com/live.m3u8')).toBe(false);
   });
 });

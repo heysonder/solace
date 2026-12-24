@@ -357,6 +357,26 @@ export function isUsherChannelMasterUrl(url: string): boolean {
 }
 
 /**
+ * True for a Twitch playlist the browser has to fetch through our proxy.
+ *
+ * Twitch refuses playlist requests whose Origin is a third-party site: the
+ * master endpoint sends no CORS headers at all, and media playlists answer
+ * 403 for origins such as a self-hosted domain. Video segments are served to
+ * any origin, so only playlists need the detour.
+ */
+export function isTwitchPlaylistUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === 'https:'
+      && (parsed.hostname === 'ttvnw.net' || parsed.hostname.endsWith('.ttvnw.net'))
+      && /\.m3u8$/i.test(parsed.pathname);
+  } catch {
+    // Relative URLs (already-proxied routes) land here.
+    return false;
+  }
+}
+
+/**
  * Rewrite URLs inside an M3U8 playlist so sub-requests go through the proxy.
  *
  * Twitch variant/segment URIs can be absolute (https://...) or relative
