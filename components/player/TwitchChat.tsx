@@ -583,7 +583,18 @@ export default function TwitchChat({ channel, playerMode = "basic" }: { channel:
       clientRef.current = null;
     }
     
-    const client = connectChat({ channel, username, oauth });
+    const client = connectChat({
+      channel,
+      username,
+      oauth,
+      // Stored token is expired or revoked: forget it and fall back to
+      // read-only chat instead of failing to connect at all.
+      onAuthFailure: () => {
+        if (clientRef.current !== client) return;
+        localStorage.removeItem(STORAGE_KEYS.TWITCH_OAUTH);
+        setOauth(undefined);
+      },
+    });
     clientRef.current = client;
     
     client.on("message", (_: string, tags: any, msg: string, self: boolean) => {
@@ -928,7 +939,9 @@ export default function TwitchChat({ channel, playerMode = "basic" }: { channel:
       messageToSend = `@${replyingTo.displayName} ${messageToSend}`;
     }
     
-    clientRef.current.say(channel, messageToSend);
+    void Promise.resolve(clientRef.current.say(channel, messageToSend)).catch((error: unknown) => {
+      console.warn('[TwitchChat] Message not sent:', error instanceof Error ? error.message : String(error));
+    });
     setInput("");
     setReplyingTo(null);
   };

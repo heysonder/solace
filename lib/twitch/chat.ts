@@ -6,13 +6,20 @@ interface TmiOptions {
   identity?: { username: string; password: string };
 }
 
-export function connectChat({ channel, username, oauth }: { channel: string; username?: string; oauth?: string }) {
+export function connectChat({ channel, username, oauth, onAuthFailure }: {
+  channel: string;
+  username?: string;
+  oauth?: string;
+  /** Twitch rejected the stored login (expired or revoked token). */
+  onAuthFailure?: () => void;
+}) {
   console.log('Chat connection attempt:', { channel, username, hasOauth: !!oauth });
   
   const opts: TmiOptions = {
     connection: { secure: true, reconnect: true },
     channels: [channel],
   };
+  const hasIdentity = Boolean(username && oauth);
   if (username && oauth) {
     opts.identity = { username, password: oauth };
     console.log('Chat connecting with identity:', username);
@@ -24,6 +31,11 @@ export function connectChat({ channel, username, oauth }: { channel: string; use
   const handleConnectionError = (error: unknown) => {
     const message = error instanceof Error ? error.message : String(error);
     console.warn('[TwitchChat] Unable to connect:', message);
+    // A rejected token never recovers by retrying, and leaves the chat blank.
+    // Let the caller drop it and reconnect read-only.
+    if (hasIdentity && /authentication failed|improperly formatted auth/i.test(message)) {
+      onAuthFailure?.();
+    }
   };
 
   try {

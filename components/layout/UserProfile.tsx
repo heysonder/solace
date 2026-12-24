@@ -367,6 +367,10 @@ export function UserProfile({ onAuthChange }: UserProfileProps) {
           }
         } else {
           console.warn('Chat token request failed:', chatResponse.status);
+          // Don't keep handing chat a token the server can no longer vouch for.
+          if (chatResponse.status === 401) {
+            localStorage.removeItem(STORAGE_KEYS.TWITCH_OAUTH);
+          }
         }
       } catch (chatError) {
         // Ignore abort errors, log others
