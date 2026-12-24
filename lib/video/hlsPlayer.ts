@@ -10,7 +10,9 @@ export interface QualityLevel {
 }
 
 const HLS_CONFIG: Partial<HlsConfig> = {
-  lowLatencyMode: false,
+  // On so hls.js applies the catch-up rate below; Twitch playlists carry no
+  // LL-HLS parts, so it changes nothing else.
+  lowLatencyMode: true,
   backBufferLength: 30,
   maxBufferLength: 10,
   maxMaxBufferLength: 30,
@@ -35,6 +37,7 @@ const HLS_CONFIG: Partial<HlsConfig> = {
 const REWIND_CONFIG: Partial<HlsConfig> = {
   liveMaxLatencyDurationCount: Infinity,
   // Rewound playback must run at normal speed, not chase the live edge.
+  lowLatencyMode: false,
   maxLiveSyncPlaybackRate: 1,
   // A rewound position is a real point on a timeline, so keep a duration.
   liveDurationInfinity: false,
