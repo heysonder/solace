@@ -16,11 +16,13 @@ const HLS_CONFIG: Partial<HlsConfig> = {
   backBufferLength: 30,
   maxBufferLength: 10,
   maxMaxBufferLength: 30,
-  // Sit two segments (about 4s) behind the newest one rather than three, and
-  // nudge playback up to 10% faster whenever it drifts further back, so a
-  // stall does not leave the stream permanently behind.
-  liveSyncDurationCount: 2,
-  liveMaxLatencyDurationCount: 5,
+  // Sit about 4s behind the newest segment. These are in seconds on purpose:
+  // the segment-count settings multiply by the playlist's target duration,
+  // which Twitch declares as 6s for 2s segments, so "3 segments" meant 18s.
+  // Playback runs up to 10% fast whenever it drifts further back, and jumps
+  // forward outright past 10s.
+  liveSyncDuration: 4,
+  liveMaxLatencyDuration: 10,
   maxLiveSyncPlaybackRate: 1.1,
   // Report an infinite duration for live so the OS Now Playing widget shows
   // "LIVE" rather than a scrubber and an ever-growing track length.
@@ -35,7 +37,7 @@ const HLS_CONFIG: Partial<HlsConfig> = {
 // would undo every seek, and it gets a deeper buffer since it is not chasing
 // the live edge.
 const REWIND_CONFIG: Partial<HlsConfig> = {
-  liveMaxLatencyDurationCount: Infinity,
+  liveMaxLatencyDuration: Infinity,
   // Rewound playback must run at normal speed, not chase the live edge.
   lowLatencyMode: false,
   maxLiveSyncPlaybackRate: 1,
