@@ -26,6 +26,16 @@ const CUE_OUT_DURATION_PATTERN = /(?:Duration|DURATION)=([0-9.]+)/;
 const CUE_OUT_ELAPSED_PATTERN = /(?:ElapsedTime|ELAPSED)=([0-9.]+)/;
 const CUE_OUT_INLINE_DURATION_PATTERN = /^#EXT-X-CUE-OUT:([0-9.]+)/i;
 const LIVE_EXTINF_PATTERN = /^#EXTINF:[0-9.]+,live\b/i;
+// Twitch titles stitched ad segments with the ad source and creative id, e.g.
+// `#EXTINF:2.000,Amazon|2474283100495.0`. Broadcast segments are titled `live`
+// and VOD segments have no title, so a `source|id` title always means an ad.
+const AD_EXTINF_TITLE_PATTERN = /^#EXTINF:[0-9.]+,[^,|\s]+\|\S/;
+// Markers Twitch repeats throughout an ad break (progress beacons). They say
+// an ad is running but carry their own short DURATION, so they must never
+// restart the ad-duration countdown of the break they sit inside.
+const AD_PROGRESS_DATERANGE_PATTERN = /^#EXT-X-DATERANGE:.*CLASS="twitch-ad-quartile"/i;
+const PROGRAM_DATE_TIME_PATTERN = /^#EXT-X-PROGRAM-DATE-TIME:(.+)$/;
+const MEDIA_SEQUENCE_PATTERN = /^#EXT-X-MEDIA-SEQUENCE:(\d+)\s*$/;
 const AD_SEGMENT_HINT_PATTERN = /(?:^|[,/_.?&=-])(?:ad|ads|advert|advertisement|commercial|stitched-ad|stitched_ad|preroll|pre-roll|midroll|mid-roll)(?:$|[,/_.?&=-])/i;
 const MAX_READABLE_PATH_PART_LENGTH = 64;
 const URI_TAG_PATTERN = /^#EXT-X-(?:MAP|MEDIA|I-FRAME-STREAM-INF):/;
@@ -207,6 +217,10 @@ export function stripAdSegments(playlistText: string): string {
       continue;
     }
 
+    if (inAd && AD_PROGRESS_DATERANGE_PATTERN.test(line)) {
+      continue;
+    }
+
     if (isAdStartMarker(line)) {
       sawAdMarkers = true;
       inAd = true;
@@ -225,6 +239,18 @@ export function stripAdSegments(playlistText: string): string {
 
     if (!inAd && isMediaResourceLine(line) && isLikelyAdResourceUrl(line)) {
       sawAdMarkers = true;
+      continue;
+    }
+
+    // An ad segment outside a marked ad region: the break's opening marker has
+    // scrolled out of the live window, or its duration estimate ran short.
+    if (!inAd && AD_EXTINF_TITLE_PATTERN.test(line)) {
+      sawAdMarkers = true;
+      if (PROGRAM_DATE_TIME_PATTERN.test(output[output.length - 1] ?? '')) {
+        output.pop();
+      }
+      while (i + 1 < lines.length && !isMediaResourceLine(lines[i + 1])) i++;
+      i++;
       continue;
     }
 
@@ -307,6 +333,30 @@ export function proxyUrl(url: string): string {
 }
 
 /**
+ * Proxy URL for fetching one playlist whose own host refuses cross-origin
+ * requests, without pulling everything it references through the proxy too:
+ * the playlist comes back with its upstream URLs intact.
+ */
+export function proxyUrlKeepingUpstreamUrls(url: string): string {
+  return `${proxyUrl(url)}&raw=1`;
+}
+
+/**
+ * Twitch's master playlist endpoint. It only answers cross-origin requests
+ * from twitch.tv, while the media playlists and segments it points at are
+ * open to any origin.
+ */
+export function isUsherChannelMasterUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return parsed.hostname === 'usher.ttvnw.net'
+      && /^\/api(?:\/v2)?\/channel\/hls\/[^/]+\.m3u8$/i.test(parsed.pathname);
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Rewrite URLs inside an M3U8 playlist so sub-requests go through the proxy.
  *
  * Twitch variant/segment URIs can be absolute (https://...) or relative
@@ -384,4 +434,88 @@ export function processHlsPlaylistForDirectPlayback(
   baseUrl?: string,
 ): string {
   return rewritePlaylistUrls(stripAdSegments(playlistText), baseUrl, url => url);
+}
+
+/** True for a live media playlist that currently lists no segments at all. */
+export function isEmptyLiveMediaPlaylist(playlistText: string): boolean {
+  if (!playlistText.includes('#EXT-X-TARGETDURATION') || playlistText.includes('#EXT-X-ENDLIST')) {
+    return false;
+  }
+  return !playlistText.split('\n').some(isMediaResourceLine);
+}
+
+/**
+ * Remembers which sequence number each segment of a playlist was given, keyed
+ * by its EXT-X-PROGRAM-DATE-TIME.
+ */
+export type MediaSequenceState = Map<string, number>;
+
+/**
+ * Keep segment sequence numbers stable across refreshes of an ad-stripped
+ * playlist.
+ *
+ * A player identifies a segment by EXT-X-MEDIA-SEQUENCE plus its position.
+ * Removing ad segments shifts every later position, and the shift changes
+ * again as the removed segments scroll out of the live window, so the same
+ * broadcast segment would be renumbered from one refresh to the next and the
+ * player would re-download or skip video. This pins each segment to the number
+ * it was first given and rewrites EXT-X-MEDIA-SEQUENCE to match.
+ *
+ * `state` is updated in place; pass the same object for every refresh of one
+ * playlist URL. Playlists without program date-times are returned untouched.
+ */
+export function stabilizeMediaSequence(playlistText: string, state: MediaSequenceState): string {
+  const lines = playlistText.split('\n');
+  let sequenceLine = -1;
+  let upstreamSequence = 0;
+  let pendingDate: string | null = null;
+  const segmentDates: (string | null)[] = [];
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const sequence = line.match(MEDIA_SEQUENCE_PATTERN);
+    if (sequence) {
+      sequenceLine = i;
+      upstreamSequence = parseInt(sequence[1], 10);
+      continue;
+    }
+    const date = line.match(PROGRAM_DATE_TIME_PATTERN);
+    if (date) {
+      pendingDate = date[1].trim();
+      continue;
+    }
+    if (isMediaResourceLine(line)) {
+      segmentDates.push(pendingDate);
+      pendingDate = null;
+    }
+  }
+
+  if (sequenceLine === -1 || segmentDates.length === 0 || segmentDates.some(date => !date)) {
+    return playlistText;
+  }
+
+  let first: number | null = null;
+  for (let i = 0; i < segmentDates.length && first === null; i++) {
+    const known = state.get(segmentDates[i] as string);
+    if (known !== undefined && known - i >= 0) {
+      first = known - i;
+    }
+  }
+
+  if (first === null) {
+    // Nothing in common with the previous refresh: number from upstream, but
+    // never reuse a number that was already handed out.
+    let highest = -1;
+    state.forEach(value => { highest = Math.max(highest, value); });
+    first = Math.max(upstreamSequence, highest + 1);
+  }
+
+  state.clear();
+  segmentDates.forEach((date, i) => state.set(date as string, (first as number) + i));
+
+  if (first === upstreamSequence) {
+    return playlistText;
+  }
+  lines[sequenceLine] = `#EXT-X-MEDIA-SEQUENCE:${first}`;
+  return lines.join('\n');
 }

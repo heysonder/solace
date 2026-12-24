@@ -1,11 +1,13 @@
 import { describe, it, expect } from 'vitest';
 import {
   hasAdSegments,
+  isEmptyLiveMediaPlaylist,
   isLikelyAdResourceUrl,
   processHlsPlaylist,
   processHlsPlaylistForDirectPlayback,
   proxyUrl,
   rewritePlaylistUrls,
+  stabilizeMediaSequence,
   stripAdSegments,
 } from '@/lib/video/hlsPlaylist';
 
@@ -357,6 +359,104 @@ describe('hlsPlaylist', () => {
       expect(out).not.toContain('ad-1.ts');
       expect(out).not.toContain('/api/proxy');
       expect(out).toContain('https://usher.ttvnw.net/api/channel/hls/live-1.ts');
+    });
+  });
+  // Shaped like the playlist Twitch serves a viewer who joins on a pre-roll:
+  // one stitched-ad marker for the whole break, a progress ("quartile") marker
+  // every few segments, ad segments titled `Source|creative-id`, then the
+  // broadcast behind a discontinuity.
+  describe('Twitch pre-roll playlists', () => {
+    const second = (n: number) => `2026-01-01T00:00:${String(n).padStart(2, '0')}.000Z`;
+
+    function prerollPlaylist(adSegments: number, liveSegments: number, firstSequence = 0, skipAds = 0): string {
+      const lines = [
+        '#EXTM3U',
+        '#EXT-X-VERSION:3',
+        '#EXT-X-TARGETDURATION:5',
+        `#EXT-X-MEDIA-SEQUENCE:${firstSequence}`,
+      ];
+      if (skipAds === 0) {
+        lines.push(
+          '#EXT-X-DATERANGE:ID="stitched-ad-1",CLASS="twitch-stitched-ad",START-DATE="2026-01-01T00:00:00.000Z",DURATION=15.235,X-TV-TWITCH-AD-POD-LENGTH="1"',
+          '#EXT-X-DATERANGE:ID="quartile-1-0",CLASS="twitch-ad-quartile",START-DATE="2026-01-01T00:00:00.000Z",DURATION=2.000,X-TV-TWITCH-AD-QUARTILE="0"',
+          '#EXT-X-DISCONTINUITY',
+        );
+      }
+      for (let i = skipAds; i < adSegments; i++) {
+        if (i > 0 && i % 2 === 0) {
+          lines.push(`#EXT-X-DATERANGE:ID="quartile-1-${i / 2}",CLASS="twitch-ad-quartile",START-DATE="${second(i * 2)}",DURATION=2.000,X-TV-TWITCH-AD-QUARTILE="${i / 2}"`);
+        }
+        lines.push(`#EXT-X-PROGRAM-DATE-TIME:${second(i * 2)}`, '#EXTINF:2.000,Amazon|2474283100495.0', `https://video.ttvnw.net/v1/segment/ad${i}.ts`);
+      }
+      if (liveSegments > 0) {
+        lines.push('#EXT-X-DISCONTINUITY', '#EXT-X-TWITCH-LIVE-SEQUENCE:1544');
+      }
+      for (let i = 0; i < liveSegments; i++) {
+        lines.push(`#EXT-X-PROGRAM-DATE-TIME:${second(16 + i * 2)}`, '#EXTINF:2.000,live', `https://video.ttvnw.net/v1/segment/live${i}.ts`);
+      }
+      return lines.join('\n');
+    }
+
+    const segmentsOf = (playlist: string) => playlist.split('\n').filter(line => line.startsWith('https://'));
+
+    it('removes every ad segment even though quartile markers repeat through the break', () => {
+      const result = stripAdSegments(prerollPlaylist(8, 0));
+      expect(segmentsOf(result)).toEqual([]);
+      expect(isEmptyLiveMediaPlaylist(result)).toBe(true);
+    });
+
+    it('keeps exactly the broadcast once the pre-roll ends', () => {
+      const result = stripAdSegments(prerollPlaylist(8, 3));
+      expect(segmentsOf(result)).toEqual([0, 1, 2].map(i => `https://video.ttvnw.net/v1/segment/live${i}.ts`));
+      expect(result).toContain('#EXT-X-DISCONTINUITY');
+      expect(result).not.toContain('Amazon|');
+    });
+
+    it('still removes ad segments after the opening marker scrolls out of the window', () => {
+      const result = stripAdSegments(prerollPlaylist(8, 3, 3, 3));
+      expect(segmentsOf(result)).toEqual([0, 1, 2].map(i => `https://video.ttvnw.net/v1/segment/live${i}.ts`));
+      expect(result).not.toContain('Amazon|');
+    });
+
+    it('does not report a VOD or a playlist with segments as empty', () => {
+      expect(isEmptyLiveMediaPlaylist('#EXTM3U\n#EXT-X-TARGETDURATION:5\n#EXTINF:2.0,live\nseg.ts\n')).toBe(false);
+      expect(isEmptyLiveMediaPlaylist('#EXTM3U\n#EXT-X-TARGETDURATION:5\n#EXT-X-ENDLIST\n')).toBe(false);
+      expect(isEmptyLiveMediaPlaylist('#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nhttps://x/v.m3u8\n')).toBe(false);
+    });
+
+    it('gives each broadcast segment the same sequence number on every refresh', () => {
+      const state = new Map<string, number>();
+      const numbering = (raw: string) => {
+        const playlist = stabilizeMediaSequence(stripAdSegments(raw), state);
+        const first = parseInt(playlist.match(/#EXT-X-MEDIA-SEQUENCE:(\d+)/)![1], 10);
+        return Object.fromEntries(segmentsOf(playlist).map((url, i) => [url.split('/').pop(), first + i]));
+      };
+
+      // Break still fully in the window, then scrolling out one segment at a
+      // time, then gone: upstream renumbers the stripped playlist each step.
+      const first = numbering(prerollPlaylist(8, 2));
+      const refreshes = [
+        numbering(prerollPlaylist(8, 4)),
+        numbering(prerollPlaylist(8, 5, 3, 3)),
+        numbering(prerollPlaylist(8, 6, 8, 8)),
+      ];
+
+      for (const refresh of refreshes) {
+        expect(refresh['live0.ts']).toBe(first['live0.ts']);
+        expect(refresh['live1.ts']).toBe(first['live1.ts']);
+      }
+      expect(refreshes[2]['live5.ts']).toBe(first['live0.ts'] + 5);
+    });
+
+    it('leaves a playlist that never had ads numbered exactly as upstream', () => {
+      const state = new Map<string, number>();
+      const clean = (sequence: number, from: number) => [
+        '#EXTM3U', '#EXT-X-TARGETDURATION:5', `#EXT-X-MEDIA-SEQUENCE:${sequence}`,
+        ...[0, 1, 2].flatMap(i => [`#EXT-X-PROGRAM-DATE-TIME:${second(from + i * 2)}`, '#EXTINF:2.000,live', `https://video.ttvnw.net/v1/segment/${from + i}.ts`]),
+      ].join('\n');
+
+      expect(stabilizeMediaSequence(clean(100, 0), state)).toBe(clean(100, 0));
+      expect(stabilizeMediaSequence(clean(101, 2), state)).toBe(clean(101, 2));
     });
   });
 });

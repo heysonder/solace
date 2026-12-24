@@ -6,6 +6,7 @@ import { usePreferNativeHLS } from '@/hooks/usePlatform';
 import { initHlsPlayer, destroyHlsPlayer, attachLivePauseHandling, getQualityLevels, setQualityLevel, type QualityLevel } from '@/lib/video/hlsPlayer';
 import { fetchPlaybackToken, fetchRewindSource, fetchVodPlaybackUrl, type RewindSource } from '@/lib/video/twitchPlayback';
 import { proxyUrl } from '@/lib/video/hlsPlaylist';
+import { AD_BREAK_EVENT } from '@/lib/video/adFilter';
 import VideoControls from './VideoControls';
 
 interface NativeHlsPlayerProps {
@@ -31,6 +32,7 @@ export default function NativeHlsPlayer({ channel, onFallback, className }: Nati
   const videoRef = useRef<HTMLVideoElement>(null);
   const hlsRef = useRef<Hls | null>(null);
   const [loading, setLoading] = useState(true);
+  const [waitingOnAdBreak, setWaitingOnAdBreak] = useState(false);
   const [qualities, setQualities] = useState<QualityLevel[]>([]);
   const [currentQuality, setCurrentQuality] = useState(-1);
   const [streamTitle, setStreamTitle] = useState('');
@@ -56,6 +58,19 @@ export default function NativeHlsPlayer({ channel, onFallback, className }: Nati
       .then(source => { if (!cancelled) setRewindSource(source); })
       .catch(() => {});
     return () => { cancelled = true; };
+  }, [channel]);
+
+  // The ad filter holds playback while Twitch runs a pre-roll, since there is
+  // no broadcast video to show until it ends. Say so instead of a blank player.
+  useEffect(() => {
+    const onAdBreak = (event: Event) => {
+      setWaitingOnAdBreak(Boolean((event as CustomEvent<{ active: boolean }>).detail?.active));
+    };
+    window.addEventListener(AD_BREAK_EVENT, onAdBreak);
+    return () => {
+      window.removeEventListener(AD_BREAK_EVENT, onAdBreak);
+      setWaitingOnAdBreak(false);
+    };
   }, [channel]);
 
   const goLive = useCallback(() => {
@@ -207,10 +222,18 @@ export default function NativeHlsPlayer({ channel, onFallback, className }: Nati
     let activeVideo: HTMLVideoElement | null = null;
     let detachPauseHandling: (() => void) | null = null;
 
+    // Show the spinner whenever playback is starved for data, not only on the
+    // first load. Rewinding in particular can take several seconds to fill.
+    const onBuffering = () => { if (!cancelled) setLoading(true); };
+    const onReady = () => { if (!cancelled) setLoading(false); };
+
     async function setup() {
       const el = videoRef.current;
       if (!el) return;
       activeVideo = el;
+      el.addEventListener('waiting', onBuffering);
+      el.addEventListener('playing', onReady);
+      el.addEventListener('canplay', onReady);
 
       try {
         const source = rewindSourceRef.current;
@@ -225,9 +248,10 @@ export default function NativeHlsPlayer({ channel, onFallback, className }: Nati
           }, { rewindPosition: mode.start });
           hlsRef.current = hls;
 
+          // The spinner stays up until the video can play: the manifest
+          // arrives long before the first rewound segment does.
           hls.on(Hls.Events.MANIFEST_PARSED, () => {
             if (cancelled) return;
-            setLoading(false);
             setQualities(getQualityLevels(hls));
             el.play().catch(() => {});
           });
@@ -300,6 +324,9 @@ export default function NativeHlsPlayer({ channel, onFallback, className }: Nati
       hlsRef.current = null;
       const el = activeVideo;
       if (el) {
+        el.removeEventListener('waiting', onBuffering);
+        el.removeEventListener('playing', onReady);
+        el.removeEventListener('canplay', onReady);
         el.pause();
         el.removeAttribute('src');
         el.load();
@@ -337,9 +364,12 @@ export default function NativeHlsPlayer({ channel, onFallback, className }: Nati
           onGoLive: goLive,
         } : undefined}
       />
-      {loading && (
-        <div className="absolute inset-0 flex items-center justify-center bg-black/60 z-20">
+      {(loading || waitingOnAdBreak) && (
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 bg-black/60 z-20 pointer-events-none">
           <div className="w-10 h-10 border-4 border-white/20 border-t-white rounded-full animate-spin" />
+          {waitingOnAdBreak && (
+            <p className="text-sm text-white/80">Skipping Twitch ad break — the stream starts in a moment</p>
+          )}
         </div>
       )}
     </div>

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { isLikelyAdResourceUrl, processHlsPlaylist } from "@/lib/video/hlsPlaylist";
+import { isLikelyAdResourceUrl, processHlsPlaylist, processHlsPlaylistForDirectPlayback } from "@/lib/video/hlsPlaylist";
 
 // SECURITY: Only allow same-origin requests or configured origins.
 // Returns null when the origin is cross-origin and not on the allowlist —
@@ -126,14 +126,20 @@ export async function GET(request: NextRequest) {
   }
 
   try {
-    const response = await fetch(target, {
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (compatible; Twitch-Alt-Proxy/1.0)',
-        'Accept': '*/*',
-        'Accept-Language': 'en-US,en;q=0.9',
-        'Cache-Control': 'no-cache',
-      },
-    });
+    const upstreamHeaders: Record<string, string> = {
+      'User-Agent': 'Mozilla/5.0 (compatible; Twitch-Alt-Proxy/1.0)',
+      'Accept': '*/*',
+      'Accept-Language': 'en-US,en;q=0.9',
+      'Cache-Control': 'no-cache',
+    };
+    // Rewind playback downloads each VOD segment as several byte ranges in
+    // parallel, so pass range requests through.
+    const range = request.headers.get('range');
+    if (range && /^bytes=\d*-\d*$/.test(range)) {
+      upstreamHeaders['Range'] = range;
+    }
+
+    const response = await fetch(target, { headers: upstreamHeaders });
 
     if (!response.ok) {
       throw new Error(`HTTP ${response.status}: ${response.statusText}`);
@@ -164,7 +170,11 @@ export async function GET(request: NextRequest) {
       if (content.includes('#EXTM3U')) {
         const origin = request.nextUrl.origin;
         const wrap = (u: string) => `${origin}/api/proxy?url=${encodeURIComponent(u)}`;
-        content = processHlsPlaylist(content, target, wrap);
+        // `raw=1`: the caller only needs this one playlist proxied and will
+        // load what it references directly, so leave upstream URLs in place.
+        content = searchParams.get('raw') === '1'
+          ? processHlsPlaylistForDirectPlayback(content, target)
+          : processHlsPlaylist(content, target, wrap);
       }
 
       return new NextResponse(content, {
@@ -178,11 +188,19 @@ export async function GET(request: NextRequest) {
     } else {
       // Binary content (video segments, etc.) — pass through as-is
       // Streamed, not buffered: rewind playback pulls multi-megabyte segments.
+      const passthrough: Record<string, string> = {};
+      for (const name of ['content-length', 'content-range', 'accept-ranges']) {
+        const value = response.headers.get(name);
+        if (value) passthrough[name] = value;
+      }
+
       return new NextResponse(response.body, {
-        status: 200,
+        status: response.status === 206 ? 206 : 200,
         headers: {
           'Content-Type': contentType || 'application/octet-stream',
+          ...passthrough,
           ...corsHeaders,
+          'Access-Control-Expose-Headers': 'Content-Range, Content-Length',
           'Cache-Control': cacheControl,
         },
       });

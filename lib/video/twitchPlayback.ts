@@ -140,15 +140,7 @@ export function buildPlaybackUrl({
   return `${TWITCH_USHER_BASE}/api/channel/hls/${channel.toLowerCase()}.m3u8?${params.toString()}`;
 }
 
-export function isUsherChannelMasterUrl(url: string): boolean {
-  try {
-    const parsed = new URL(url);
-    return parsed.hostname === 'usher.ttvnw.net'
-      && /^\/api(?:\/v2)?\/channel\/hls\/[^/]+\.m3u8$/i.test(parsed.pathname);
-  } catch {
-    return false;
-  }
-}
+export { isUsherChannelMasterUrl } from './hlsPlaylist';
 
 /**
  * Fetch a playback access token directly from Twitch GQL (client-side).

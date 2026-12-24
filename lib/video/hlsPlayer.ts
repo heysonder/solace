@@ -1,5 +1,6 @@
 import Hls, { type HlsConfig, type Level } from 'hls.js';
 import { createAdFilterLoader } from './adFilter';
+import { ParallelRangeLoader } from './parallelRangeLoader';
 
 export interface QualityLevel {
   index: number;
@@ -33,6 +34,9 @@ const REWIND_CONFIG: Partial<HlsConfig> = {
   liveDurationInfinity: false,
   maxBufferLength: 30,
   maxMaxBufferLength: 60,
+  // VOD segments come through /api/proxy, where one connection is slower than
+  // source-quality playback; fetch each segment over several.
+  fLoader: ParallelRangeLoader as unknown as HlsConfig['fLoader'],
 };
 
 export interface InitHlsOptions {
