@@ -46,7 +46,7 @@ export default function RootLayout({
             </StorageAccessProvider>
           </ImmersiveProvider>
         </FavoritesProvider>
-        <Analytics />
+        {process.env.VERCEL ? <Analytics /> : null}
       </body>
     </html>
   );

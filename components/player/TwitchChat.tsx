@@ -1141,9 +1141,14 @@ export default function TwitchChat({ channel, playerMode = "basic" }: { channel:
         {/* Input form */}
         <form className="p-3" onSubmit={onSubmit}>
           <input
+            data-chat-input
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.currentTarget.blur();
+                return;
+              }
               if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault();
                 onSubmit(e);

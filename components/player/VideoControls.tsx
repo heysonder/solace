@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useCallback, useEffect, useRef } from 'react';
+import { useKeybinds } from '@/hooks/useKeybinds';
 import { Play, Pause, Volume2, Volume1, VolumeX, Maximize, Minimize } from 'lucide-react';
 import QualitySelector from './QualitySelector';
 import type { QualityLevel } from '@/lib/video/hlsPlayer';
@@ -183,6 +184,13 @@ export default function VideoControls({
     if (document.fullscreenElement) document.exitFullscreen();
     else container.requestFullscreen();
   }, []);
+
+  useKeybinds({
+    ' ': togglePlay,
+    k: togglePlay,
+    m: toggleMute,
+    f: toggleFullscreen,
+  });
 
   // Use faster fade-out, smoother fade-in
   const overlayTransition = visible

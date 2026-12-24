@@ -1,5 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
-import { isLikelyAdResourceUrl, processHlsPlaylist, processHlsPlaylistForDirectPlayback } from "@/lib/video/hlsPlaylist";
+import {
+  isLikelyAdResourceUrl,
+  processHlsPlaylist,
+  processHlsPlaylistForDirectPlayback,
+  proxyUrl,
+  rewritePlaylistUrls,
+} from "@/lib/video/hlsPlaylist";
+
+// Ad stripping is on unless a deployment opts out with ENABLE_AD_BLOCKER=false.
+function isAdBlockerEnabled(): boolean {
+  return process.env.ENABLE_AD_BLOCKER !== 'false';
+}
 
 // SECURITY: Only allow same-origin requests or configured origins.
 // Returns null when the origin is cross-origin and not on the allowlist —
@@ -103,7 +114,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'Missing target URL' }, { status: 400 });
   }
 
-  if (isLikelyAdResourceUrl(target)) {
+  if (isAdBlockerEnabled() && isLikelyAdResourceUrl(target)) {
     return new NextResponse(null, {
       status: 204,
       headers: {
@@ -165,16 +176,22 @@ export async function GET(request: NextRequest) {
 
       // Strip ads and rewrite sub-URLs so nested fetches stay in the proxy.
       // Only touch HLS manifests (identified by #EXTM3U). We emit origin-
-      // absolute proxy URLs so that neither the browser (for Safari native
-      // HLS) nor hls.js can mis-resolve them against the upstream URL.
+      // relative proxy URLs: behind a reverse proxy or tunnel the request's
+      // own origin is the internal one (e.g. localhost:3000), which must not
+      // leak into the playlist.
       if (content.includes('#EXTM3U')) {
-        const origin = request.nextUrl.origin;
-        const wrap = (u: string) => `${origin}/api/proxy?url=${encodeURIComponent(u)}`;
+        const stripAds = isAdBlockerEnabled();
         // `raw=1`: the caller only needs this one playlist proxied and will
         // load what it references directly, so leave upstream URLs in place.
-        content = searchParams.get('raw') === '1'
-          ? processHlsPlaylistForDirectPlayback(content, target)
-          : processHlsPlaylist(content, target, wrap);
+        if (searchParams.get('raw') === '1') {
+          content = stripAds
+            ? processHlsPlaylistForDirectPlayback(content, target)
+            : rewritePlaylistUrls(content, target, u => u);
+        } else {
+          content = stripAds
+            ? processHlsPlaylist(content, target, proxyUrl)
+            : rewritePlaylistUrls(content, target, proxyUrl);
+        }
       }
 
       return new NextResponse(content, {

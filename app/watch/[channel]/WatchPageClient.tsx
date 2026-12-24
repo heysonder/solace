@@ -3,6 +3,7 @@
 import { useState, useEffect } from "react";
 import { MessageSquare, MessageSquareOff, Maximize } from "lucide-react";
 import { useImmersive } from "@/contexts/ImmersiveContext";
+import { useKeybinds } from "@/hooks/useKeybinds";
 
 interface WatchPageClientProps {
   channel: string;
@@ -25,6 +26,20 @@ export default function WatchPageClient({
 }: WatchPageClientProps) {
   const [isChatVisible, setIsChatVisible] = useState(true);
   const { isImmersiveMode, setIsImmersiveMode } = useImmersive();
+
+  useKeybinds({
+    t: () => { if (!isImmersiveMode) setIsChatVisible(visible => !visible); },
+    i: () => setIsImmersiveMode(!isImmersiveMode),
+    Escape: () => { if (isImmersiveMode) setIsImmersiveMode(false); },
+    c: () => {
+      if (isImmersiveMode) return;
+      setIsChatVisible(true);
+      // The input only exists once the chat panel has rendered.
+      requestAnimationFrame(() => {
+        document.querySelector<HTMLInputElement>('[data-chat-input]')?.focus();
+      });
+    },
+  });
 
   // Update tab title in immersive mode
   useEffect(() => {
@@ -71,7 +86,7 @@ export default function WatchPageClient({
             <button
               onClick={() => setIsChatVisible(!isChatVisible)}
               className="flex items-center justify-center px-3 py-2 bg-surface/80 hover:bg-surface border border-white/10 hover:border-white/20 rounded-xl backdrop-blur-sm transition-all duration-200 text-text hover:text-white"
-              title={isChatVisible ? "hide chat" : "show chat"}
+              title={isChatVisible ? "hide chat (t)" : "show chat (t)"}
             >
               {isChatVisible ? (
                 <MessageSquareOff className="h-4 w-4" />
@@ -82,7 +97,7 @@ export default function WatchPageClient({
             <button
               onClick={() => setIsImmersiveMode(true)}
               className="flex items-center justify-center px-3 py-2 bg-surface/80 hover:bg-surface border border-white/10 hover:border-white/20 rounded-xl backdrop-blur-sm transition-all duration-200 text-text hover:text-white"
-              title="immersive mode"
+              title="immersive mode (i)"
             >
               <Maximize className="h-4 w-4" />
             </button>

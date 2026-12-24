@@ -14,8 +14,12 @@ const HLS_CONFIG: Partial<HlsConfig> = {
   backBufferLength: 30,
   maxBufferLength: 10,
   maxMaxBufferLength: 30,
-  liveSyncDurationCount: 3,
-  liveMaxLatencyDurationCount: 6,
+  // Sit two segments (about 4s) behind the newest one rather than three, and
+  // nudge playback up to 10% faster whenever it drifts further back, so a
+  // stall does not leave the stream permanently behind.
+  liveSyncDurationCount: 2,
+  liveMaxLatencyDurationCount: 5,
+  maxLiveSyncPlaybackRate: 1.1,
   // Report an infinite duration for live so the OS Now Playing widget shows
   // "LIVE" rather than a scrubber and an ever-growing track length.
   liveDurationInfinity: true,
@@ -30,6 +34,8 @@ const HLS_CONFIG: Partial<HlsConfig> = {
 // the live edge.
 const REWIND_CONFIG: Partial<HlsConfig> = {
   liveMaxLatencyDurationCount: Infinity,
+  // Rewound playback must run at normal speed, not chase the live edge.
+  maxLiveSyncPlaybackRate: 1,
   // A rewound position is a real point on a timeline, so keep a duration.
   liveDurationInfinity: false,
   maxBufferLength: 30,
