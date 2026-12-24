@@ -418,6 +418,19 @@ export function UserProfile({ onAuthChange }: UserProfileProps) {
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
+    // Show the last known session straight away instead of a "sign in"
+    // button until the server round trip finishes; syncSession below then
+    // confirms it (and clears it if the login has ended).
+    try {
+      const cached = localStorage.getItem(STORAGE_KEYS.TWITCH_AUTH);
+      const parsed = cached ? JSON.parse(cached) : null;
+      if (parsed?.user?.login) {
+        setAuthData((current: any) => current ?? parsed);
+      }
+    } catch {
+      // Unreadable cache: fall through to the server check.
+    }
+
     const params = new URLSearchParams(window.location.search);
     const hadAuthSuccess = params.get('auth') === 'success';
     const authError = params.get('auth_error');
